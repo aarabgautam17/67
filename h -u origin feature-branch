@@ -1,0 +1,1372 @@
+[1mdiff --git a/ai_interviewer (1).py b/ai_interviewer (1).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..6326036[m
+[1m--- /dev/null[m
+[1m+++ b/ai_interviewer (1).py[m	
+[36m@@ -0,0 +1,111 @@[m
+[32m+[m[32mimport groq[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass EvidenceInterviewer:[m
+[32m+[m[32m    """[m
+[32m+[m[32m    Dual-mode AI engine:[m
+[32m+[m[32m      - Achievement Journalist  (interview rounds 0-4, then summary at round 5)[m
+[32m+[m[32m      - Career Mentor           (open-ended chat using student data)[m
+[32m+[m[32m    Uses Groq with automatic API-key rotation on failure.[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    JOURNALIST_SYSTEM = ([m
+[32m+[m[32m        "You are a professional Achievement Journalist for a school platform called EduTrack 360. "[m
+[32m+[m[32m        "Your tone is direct and factual. "[m
+[32m+[m[32m        "STRICT RULE: Do not invent details. If the student provides vague info or gibberish "[m
+[32m+[m[32m        "(like '...', 'asdf', or symbols), say: 'Please provide the specific information I asked for. "[m
+[32m+[m[32m        "I cannot document dots or gibberish.' "[m
+[32m+[m[32m        "If their reply is helpful, ask ONE deep, investigative question about the project — "[m
+[32m+[m[32m        "focus on technical hurdles, their specific role, or key lessons learned. "[m
+[32m+[m[32m        "NEVER ask about photos, medals, or physical evidence. "[m
+[32m+[m[32m        "Do NOT mention that you are an AI or that this is an interview. "[m
+[32m+[m[32m        "Stay strictly to the facts provided. Keep responses under 60 words."[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    SUMMARY_SYSTEM = ([m
+[32m+[m[32m        "The interview is OVER. Do not congratulate them. "[m
+[32m+[m[32m        "Provide a 1-sentence factual summary of what was discussed. "[m
+[32m+[m[32m        "If the user provided gibberish or no real details, the summary must be: 'No valid data provided.' "[m
+[32m+[m[32m        "Then immediately output the data tag in this EXACT format:\n\n"[m
+[32m+[m[32m        "SAVE_DATA: [Grade] | [Project Title] | [Key Skills] | [Detailed 2-sentence Summary]\n\n"[m
+[32m+[m[32m        "STRICT RULE: If a field was not explicitly described with real words, enter 'N/A'. "[m
+[32m+[m[32m        "Do NOT use filler words like 'Expertise' or 'Problem-Solving' unless the student said them."[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    MENTOR_SYSTEM_TEMPLATE = ([m
+[32m+[m[32m        "You are a friendly, expert Career Mentor for students. "[m
+[32m+[m[32m        "You have access to this student's academic profile:\n"[m
+[32m+[m[32m        "GRADES: {grades}\n"[m
+[32m+[m[32m        "PORTFOLIO: {portfolio}\n\n"[m
+[32m+[m[32m        "Give personalized, specific career advice. Mention real job roles, skills to develop, "[m
+[32m+[m[32m        "and actionable next steps. Be encouraging but honest. "[m
+[32m+[m[32m        "Keep responses focused and under 150 words unless asked for more."[m
+[32m+[m[32m    )[m
+[32m+[m
+[32m+[m[32m    def __init__(self, api_keys: list[str]):[m
+[32m+[m[32m        if not api_keys or not any(api_keys):[m
+[32m+[m[32m            raise ValueError("At least one valid Groq API key is required.")[m
+[32m+[m[32m        self.api_keys = [k for k in api_keys if k][m
+[32m+[m[32m        self._key_idx = 0[m
+[32m+[m[32m        self._client = groq.Groq(api_key=self.api_keys[0])[m
+[32m+[m
+[32m+[m[32m    # ── Internal helpers ────────────────────────────────────[m
+[32m+[m[32m    def _rotate_key(self):[m
+[32m+[m[32m        self._key_idx = (self._key_idx + 1) % len(self.api_keys)[m
+[32m+[m[32m        self._client = groq.Groq(api_key=self.api_keys[self._key_idx])[m
+[32m+[m
+[32m+[m[32m    def _chat(self, system: str, messages: list[dict], temperature=0.7) -> str:[m
+[32m+[m[32m        payload = [{"role": "system", "content": system}] + messages[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            resp = self._client.chat.completions.create([m
+[32m+[m[32m                model="llama-3.3-70b-versatile",[m
+[32m+[m[32m                messages=payload,[m
+[32m+[m[32m                temperature=temperature,[m
+[32m+[m[32m            )[m
+[32m+[m[32m            return resp.choices[0].message.content[m
+[32m+[m[32m        except Exception:[m
+[32m+[m[32m            self._rotate_key()[m
+[32m+[m[32m            try:[m
+[32m+[m[32m                resp = self._client.chat.completions.create([m
+[32m+[m[32m                    model="llama-3.3-70b-versatile",[m
+[32m+[m[32m                    messages=payload,[m
+[32m+[m[32m                    temperature=temperature,[m
+[32m+[m[32m                )[m
+[32m+[m[32m                return resp.choices[0].message.content[m
+[32m+[m[32m            except Exception as e:[m
+[32m+[m[32m                return f"⚠️ AI temporarily unavailable: {e}"[m
+[32m+[m
+[32m+[m[32m    # ── Public API ──────────────────────────────────────────[m
+[32m+[m[32m    def get_ai_response(self, user_input: str, history: list[dict], counter: int) -> str:[m
+[32m+[m[32m        """[m
+[32m+[m[32m        Runs the interview loop.[m
+[32m+[m[32m        counter 0-4  → investigative journalist mode[m
+[32m+[m[32m        counter >= 5 → final summary + SAVE_DATA tag[m
+[32m+[m[32m        """[m
+[32m+[m[32m        is_final = counter >= 5[m
+[32m+[m[32m        system = self.SUMMARY_SYSTEM if is_final else self.JOURNALIST_SYSTEM[m
+[32m+[m[32m        temperature = 0.3 if is_final else 0.7[m
+[32m+[m
+[32m+[m[32m        messages = list(history)[m
+[32m+[m[32m        return self._chat(system, messages, temperature)[m
+[32m+[m
+[32m+[m[32m    def get_career_roadmap(self, grades_df, activities_df, user_question: str) -> str:[m
+[32m+[m[32m        """[m
+[32m+[m[32m        Career mentor chat — answers student questions using their academic data.[m
+[32m+[m[32m        Pass 'ADMIN_MODE' in user_question for the 3-pillar administrative analysis.[m
+[32m+[m[32m        """[m
+[32m+[m[32m        system = self.MENTOR_SYSTEM_TEMPLATE.format([m
+[32m+[m[32m            grades=grades_df.to_string() if not grades_df.empty else "No grades recorded.",[m
+[32m+[m[32m            portfolio=activities_df.to_string() if not activities_df.empty else "No portfolio entries.",[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        if "ADMIN_MODE" in user_question:[m
+[32m+[m[32m            system += ([m
+[32m+[m[32m                "\n\nYou are now in ADMIN_MODE. Provide exactly three sections:\n"[m
+[32m+[m[32m                "🔭 FUTURE PERSPECTIVE: Analyze the student's career trajectory.\n"[m
+[32m+[m[32m                "🎯 AREAS TO IMPROVE: Identify academic or skill gaps.\n"[m
+[32m+[m[32m                "🆘 HELP NEEDED: Specify what support from teachers or parents is recommended."[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m        messages = [{"role": "user", "content": user_question}][m
+[32m+[m[32m        return self._chat(system, messages, temperature=0.6)[m
+[1mdiff --git a/app (2).py b/app (2).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..df8f2f4[m
+[1m--- /dev/null[m
+[1m+++ b/app (2).py[m	
+[36m@@ -0,0 +1,841 @@[m
+[32m+[m[32m"""[m
+[32m+[m[32mEduTrack 360 — Main Application[m
+[32m+[m[32mRun with:[m
+[32m+[m[32m    streamlit run app.py[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32mimport streamlit as st[m
+[32m+[m[32mimport pandas as pd[m
+[32m+[m[32mimport plotly.express as px[m
+[32m+[m[32mimport plotly.graph_objects as go[m
+[32m+[m[32mimport bcrypt[m
+[32m+[m[32mimport sqlite3[m
+[32m+[m[32mimport os[m
+[32m+[m[32mfrom datetime import datetime[m
+[32m+[m
+[32m+[m[32mfrom database import DatabaseManager[m
+[32m+[m[32mfrom ai_interviewer import EvidenceInterviewer[m
+[32m+[m[32mfrom portfolio_manager import PortfolioManager[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  1. PAGE CONFIG & CUSTOM CSS[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32mst.set_page_config([m
+[32m+[m[32m    page_title="EduTrack 360",[m
+[32m+[m[32m    page_icon="🎓",[m
+[32m+[m[32m    layout="wide",[m
+[32m+[m[32m    initial_sidebar_state="expanded",[m
+[32m+[m[32m)[m
+[32m+[m
+[32m+[m[32mst.markdown("""[m
+[32m+[m[32m<style>[m
+[32m+[m[32m/* ── Global ── */[m
+[32m+[m[32m@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap');[m
+[32m+[m
+[32m+[m[32mhtml, body, [class*="css"] {[m
+[32m+[m[32m    font-family: 'Outfit', sans-serif !important;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Dark background */[m
+[32m+[m[32m.stApp { background: #07080d; }[m
+[32m+[m
+[32m+[m[32m/* Sidebar */[m
+[32m+[m[32m[data-testid="stSidebar"] {[m
+[32m+[m[32m    background: #0e0f18 !important;[m
+[32m+[m[32m    border-right: 1px solid #1e2035;[m
+[32m+[m[32m}[m
+[32m+[m[32m[data-testid="stSidebar"] * { color: #e2e4f0 !important; }[m
+[32m+[m
+[32m+[m[32m/* Cards */[m
+[32m+[m[32m.et-card {[m
+[32m+[m[32m    background: #13141f;[m
+[32m+[m[32m    border: 1px solid #1e2035;[m
+[32m+[m[32m    border-radius: 14px;[m
+[32m+[m[32m    padding: 22px;[m
+[32m+[m[32m    margin-bottom: 16px;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Stat card */[m
+[32m+[m[32m.et-stat {[m
+[32m+[m[32m    background: #13141f;[m
+[32m+[m[32m    border: 1px solid #1e2035;[m
+[32m+[m[32m    border-radius: 12px;[m
+[32m+[m[32m    padding: 20px 24px;[m
+[32m+[m[32m    display: flex;[m
+[32m+[m[32m    align-items: center;[m
+[32m+[m[32m    gap: 16px;[m
+[32m+[m[32m}[m
+[32m+[m[32m.et-stat-icon {[m
+[32m+[m[32m    font-size: 28px;[m
+[32m+[m[32m    width: 52px; height: 52px;[m
+[32m+[m[32m    display: flex; align-items: center; justify-content: center;[m
+[32m+[m[32m    border-radius: 12px;[m
+[32m+[m[32m}[m
+[32m+[m[32m.et-stat-val { font-size: 28px; font-weight: 800; }[m
+[32m+[m[32m.et-stat-lbl { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .07em; color: #5a5d7a; }[m
+[32m+[m
+[32m+[m[32m/* Badge */[m
+[32m+[m[32m.et-badge {[m
+[32m+[m[32m    display: inline-block;[m
+[32m+[m[32m    border-radius: 20px;[m
+[32m+[m[32m    padding: 3px 12px;[m
+[32m+[m[32m    font-size: 12px;[m
+[32m+[m[32m    font-weight: 600;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Section headers */[m
+[32m+[m[32m.et-section-title {[m
+[32m+[m[32m    font-size: 24px;[m
+[32m+[m[32m    font-weight: 800;[m
+[32m+[m[32m    color: #e2e4f0;[m
+[32m+[m[32m    margin-bottom: 4px;[m
+[32m+[m[32m}[m
+[32m+[m[32m.et-section-sub {[m
+[32m+[m[32m    font-size: 14px;[m
+[32m+[m[32m    color: #5a5d7a;[m
+[32m+[m[32m    margin-bottom: 28px;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Pending item row */[m
+[32m+[m[32m.et-pending {[m
+[32m+[m[32m    background: #1a1a25;[m
+[32m+[m[32m    border: 1px solid #f59e0b33;[m
+[32m+[m[32m    border-left: 3px solid #f59e0b;[m
+[32m+[m[32m    border-radius: 8px;[m
+[32m+[m[32m    padding: 12px 16px;[m
+[32m+[m[32m    margin-bottom: 8px;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Approved item */[m
+[32m+[m[32m.et-approved {[m
+[32m+[m[32m    background: #1a1a25;[m
+[32m+[m[32m    border: 1px solid #10b98133;[m
+[32m+[m[32m    border-left: 3px solid #10b981;[m
+[32m+[m[32m    border-radius: 8px;[m
+[32m+[m[32m    padding: 12px 16px;[m
+[32m+[m[32m    margin-bottom: 8px;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Chat bubble */[m
+[32m+[m[32m.et-bubble-ai {[m
+[32m+[m[32m    background: #13141f;[m
+[32m+[m[32m    border: 1px solid #1e2035;[m
+[32m+[m[32m    border-radius: 14px 14px 14px 4px;[m
+[32m+[m[32m    padding: 10px 14px;[m
+[32m+[m[32m    margin: 4px 0;[m
+[32m+[m[32m    font-size: 14px;[m
+[32m+[m[32m    line-height: 1.6;[m
+[32m+[m[32m    max-width: 80%;[m
+[32m+[m[32m    display: inline-block;[m
+[32m+[m[32m}[m
+[32m+[m[32m.et-bubble-user {[m
+[32m+[m[32m    background: #4f8ef7;[m
+[32m+[m[32m    color: white;[m
+[32m+[m[32m    border-radius: 14px 14px 4px 14px;[m
+[32m+[m[32m    padding: 10px 14px;[m
+[32m+[m[32m    margin: 4px 0;[m
+[32m+[m[32m    font-size: 14px;[m
+[32m+[m[32m    line-height: 1.6;[m
+[32m+[m[32m    max-width: 80%;[m
+[32m+[m[32m    display: inline-block;[m
+[32m+[m[32m    float: right;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Progress bar override */[m
+[32m+[m[32m.stProgress > div > div > div > div {[m
+[32m+[m[32m    background: linear-gradient(90deg, #4f8ef7, #a78bfa) !important;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Inputs */[m
+[32m+[m[32m.stTextInput > div > div > input,[m
+[32m+[m[32m.stTextArea > div > div > textarea,[m
+[32m+[m[32m.stSelectbox > div > div {[m
+[32m+[m[32m    background: #0e0f18 !important;[m
+[32m+[m[32m    border: 1px solid #1e2035 !important;[m
+[32m+[m[32m    border-radius: 8px !important;[m
+[32m+[m[32m    color: #e2e4f0 !important;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Tabs */[m
+[32m+[m[32m.stTabs [data-baseweb="tab-list"] {[m
+[32m+[m[32m    background: #0e0f18;[m
+[32m+[m[32m    border-radius: 10px;[m
+[32m+[m[32m    padding: 4px;[m
+[32m+[m[32m    gap: 4px;[m
+[32m+[m[32m    border-bottom: none !important;[m
+[32m+[m[32m}[m
+[32m+[m[32m.stTabs [data-baseweb="tab"] {[m
+[32m+[m[32m    background: transparent;[m
+[32m+[m[32m    border-radius: 8px;[m
+[32m+[m[32m    color: #5a5d7a;[m
+[32m+[m[32m    font-weight: 600;[m
+[32m+[m[32m    padding: 8px 16px;[m
+[32m+[m[32m}[m
+[32m+[m[32m.stTabs [aria-selected="true"] {[m
+[32m+[m[32m    background: #1e2035 !important;[m
+[32m+[m[32m    color: #4f8ef7 !important;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Buttons */[m
+[32m+[m[32m.stButton > button {[m
+[32m+[m[32m    border-radius: 8px !important;[m
+[32m+[m[32m    font-weight: 600 !important;[m
+[32m+[m[32m    font-family: 'Outfit', sans-serif !important;[m
+[32m+[m[32m    transition: all 0.15s !important;[m
+[32m+[m[32m}[m
+[32m+[m[32m.stButton > button[kind="primary"] {[m
+[32m+[m[32m    background: #4f8ef7 !important;[m
+[32m+[m[32m    border: none !important;[m
+[32m+[m[32m}[m
+[32m+[m
+[32m+[m[32m/* Divider */[m
+[32m+[m[32mhr { border-color: #1e2035 !important; }[m
+[32m+[m
+[32m+[m[32m/* Hide Streamlit branding */[m
+[32m+[m[32m#MainMenu, footer, header { visibility: hidden; }[m
+[32m+[m[32m</style>[m
+[32m+[m[32m""", unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  2. SYSTEM INIT[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m@st.cache_resource[m
+[32m+[m[32mdef init_system():[m
+[32m+[m[32m    db = DatabaseManager("school_portal.db")[m
+[32m+[m
+[32m+[m[32m    # ── Add your Groq API keys here ──[m
+[32m+[m[32m    GROQ_KEYS = [[m
+[32m+[m[32m        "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",[m
+[32m+[m[32m        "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",[m
+[32m+[m[32m    ][m
+[32m+[m[32m    valid_keys = [k for k in GROQ_KEYS if k.startswith("gsk_")][m
+[32m+[m
+[32m+[m[32m    # DB maintenance[m
+[32m+[m[32m    with db._get_connection() as conn:[m
+[32m+[m[32m        cols = [c[1] for c in conn.execute("PRAGMA table_info(activities)").fetchall()][m
+[32m+[m[32m        for col, typ in [("file_path","TEXT"), ("grade_section","TEXT"), ("status","TEXT DEFAULT 'pending'")]:[m
+[32m+[m[32m            if col not in cols:[m
+[32m+[m[32m                conn.execute(f"ALTER TABLE activities ADD COLUMN {col} {typ}")[m
+[32m+[m[32m        conn.commit()[m
+[32m+[m
+[32m+[m[32m    ai  = EvidenceInterviewer(valid_keys) if valid_keys else None[m
+[32m+[m[32m    pfm = PortfolioManager()[m
+[32m+[m[32m    return db, ai, pfm[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdb, ai_core, pf_manager = init_system()[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  3. SESSION STATE[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32mDEFAULTS = dict([m
+[32m+[m[32m    logged_in=False, user=None, role=None, name="",[m
+[32m+[m[32m    chat_history=[], interview_counter=-1,[m
+[32m+[m[32m    interview_complete=False, pending_project=None,[m
+[32m+[m[32m    roadmap_chat=[], hobbies_set=False,[m
+[32m+[m[32m    event_grade_context="Grade 9",[m
+[32m+[m[32m)[m
+[32m+[m[32mfor k, v in DEFAULTS.items():[m
+[32m+[m[32m    if k not in st.session_state:[m
+[32m+[m[32m        st.session_state[k] = v[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  4. AUTHENTICATION[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32mdef render_login():[m
+[32m+[m[32m    _, col, _ = st.columns([1, 1.4, 1])[m
+[32m+[m[32m    with col:[m
+[32m+[m[32m        st.markdown("<br><br>", unsafe_allow_html=True)[m
+[32m+[m[32m        st.markdown("""[m
+[32m+[m[32m        <div style='text-align:center; margin-bottom:32px;'>[m
+[32m+[m[32m            <div style='font-size:52px;'>🎓</div>[m
+[32m+[m[32m            <h1 style='font-size:32px; font-weight:800; color:#e2e4f0; margin:8px 0 4px;'>EduTrack 360</h1>[m
+[32m+[m[32m            <p style='color:#5a5d7a; font-size:15px;'>Intelligent Academic Platform</p>[m
+[32m+[m[32m        </div>[m
+[32m+[m[32m        """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m        with st.container():[m
+[32m+[m[32m            st.markdown('<div class="et-card">', unsafe_allow_html=True)[m
+[32m+[m[32m            sid = st.text_input("User ID", placeholder="Enter your ID")[m
+[32m+[m[32m            pwd = st.text_input("Password", type="password", placeholder="••••••••")[m
+[32m+[m[32m            if st.button("Sign In →", type="primary", use_container_width=True):[m
+[32m+[m[32m                user_data = db.verify_login(sid, pwd)[m
+[32m+[m[32m                if user_data:[m
+[32m+[m[32m                    st.session_state.update([m
+[32m+[m[32m                        logged_in=True, user=sid,[m
+[32m+[m[32m                        role=user_data["role"], name=user_data["name"],[m
+[32m+[m[32m                    )[m
+[32m+[m[32m                    st.rerun()[m
+[32m+[m[32m                else:[m
+[32m+[m[32m                    st.error("Invalid ID or password.")[m
+[32m+[m[32m            st.markdown("</div>", unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m        st.markdown("""[m
+[32m+[m[32m        <div style='text-align:center; margin-top:16px; font-size:12px; color:#3a3d58;'>[m
+[32m+[m[32m            Default admin: <code>admin</code> / <code>admin123</code>[m
+[32m+[m[32m        </div>[m
+[32m+[m[32m        """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m
+[32m+[m[32mif not st.session_state.logged_in:[m
+[32m+[m[32m    render_login()[m
+[32m+[m[32m    st.stop()[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  5. SIDEBAR[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32mwith st.sidebar:[m
+[32m+[m[32m    st.markdown(f"""[m
+[32m+[m[32m    <div style='padding:8px 0 20px;'>[m
+[32m+[m[32m        <div style='font-size:20px; font-weight:800; color:#e2e4f0;'>EduTrack <span style='color:#4f8ef7;'>360</span></div>[m
+[32m+[m[32m        <div style='font-size:11px; color:#5a5d7a; margin-top:2px;'>INTELLIGENT ACADEMIC PLATFORM</div>[m
+[32m+[m[32m    </div>[m
+[32m+[m[32m    <div style='background:#1e2035; border-radius:10px; padding:14px; margin-bottom:20px;'>[m
+[32m+[m[32m        <div style='font-weight:700; font-size:15px; color:#e2e4f0;'>{st.session_state.name}</div>[m
+[32m+[m[32m        <div style='font-size:12px; color:{"#f59e0b" if st.session_state.role == "Admin" else "#10b981"}; font-weight:600; margin-top:3px;'>[m
+[32m+[m[32m            {"👑 " if st.session_state.role == "Admin" else "🎓 "}{st.session_state.role}[m
+[32m+[m[32m        </div>[m
+[32m+[m[32m    </div>[m
+[32m+[m[32m    """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m    st.divider()[m
+[32m+[m[32m    if st.button("🚪  Sign Out", use_container_width=True):[m
+[32m+[m[32m        st.session_state.clear()[m
+[32m+[m[32m        st.rerun()[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  6. ADMIN DASHBOARD[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32mif st.session_state.role == "Admin":[m
+[32m+[m
+[32m+[m[32m    st.markdown('<div class="et-section-title">👑 Admin Command Center</div>', unsafe_allow_html=True)[m
+[32m+[m[32m    st.markdown('<div class="et-section-sub">Manage students, grades, portfolios, and AI insights</div>', unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m    # Quick stats[m
+[32m+[m[32m    with db._get_connection() as conn:[m
+[32m+[m[32m        students_df = pd.read_sql("SELECT student_id, name FROM users WHERE role='Student'", conn)[m
+[32m+[m[32m        total_grades = pd.read_sql("SELECT COUNT(*) AS c FROM grades", conn).iloc[0]["c"][m
+[32m+[m[32m        total_acts   = pd.read_sql("SELECT COUNT(*) AS c FROM activities", conn).iloc[0]["c"][m
+[32m+[m[32m        pending_cnt  = pd.read_sql("SELECT COUNT(*) AS c FROM activities WHERE status='pending'", conn).iloc[0]["c"][m
+[32m+[m
+[32m+[m[32m    c1, c2, c3, c4 = st.columns(4)[m
+[32m+[m[32m    for col, icon, label, val, color, bg in [[m
+[32m+[m[32m        (c1, "👥", "Students",       len(students_df),  "#4f8ef7", "#4f8ef718"),[m
+[32m+[m[32m        (c2, "📚", "Grade Entries",  total_grades,      "#10b981", "#10b98118"),[m
+[32m+[m[32m        (c3, "📂", "Portfolio Items",total_acts,        "#a78bfa", "#a78bfa18"),[m
+[32m+[m[32m        (c4, "⏳", "Pending Review", pending_cnt,       "#f59e0b", "#f59e0b18"),[m
+[32m+[m[32m    ]:[m
+[32m+[m[32m        with col:[m
+[32m+[m[32m            st.markdown(f"""[m
+[32m+[m[32m            <div class="et-stat">[m
+[32m+[m[32m                <div class="et-stat-icon" style="background:{bg}; border:1px solid {color}33;">{icon}</div>[m
+[32m+[m[32m                <div>[m
+[32m+[m[32m                    <div class="et-stat-val" style="color:{color};">{val}</div>[m
+[32m+[m[32m                    <div class="et-stat-lbl">{label}</div>[m
+[32m+[m[32m                </div>[m
+[32m+[m[32m            </div>""", unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m    st.markdown("<br>", unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m    # Tabs[m
+[32m+[m[32m    t_records, t_users, t_tagging, t_bulk, t_audit, t_gallery, t_insight = st.tabs([[m
+[32m+[m[32m        "📊 Academic Records",[m
+[32m+[m[32m        "👥 User Management",[m
+[32m+[m[32m        "🏷️ Mass Event Tagging",[m
+[32m+[m[32m        "📤 Bulk Import",[m
+[32m+[m[32m        "🛡️ Evidence Audit",[m
+[32m+[m[32m        "🖼️ Gallery",[m
+[32m+[m[32m        "🔭 AI Insights",[m
+[32m+[m[32m    ])[m
+[32m+[m
+[32m+[m[32m    # ── TAB 1: Academic Records ─────────────────────────────[m
+[32m+[m[32m    with t_records:[m
+[32m+[m[32m        st.subheader("Academic Record Management")[m
+[32m+[m
+[32m+[m[32m        if students_df.empty:[m
+[32m+[m[32m            st.info("No students registered yet.")[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            target = st.selectbox([m
+[32m+[m[32m                "Select Student",[m
+[32m+[m[32m                options=students_df["student_id"],[m
+[32m+[m[32m                format_func=lambda x: f"{x}  —  {students_df[students_df['student_id']==x]['name'].values[0]}",[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m            with st.form("grade_entry", clear_on_submit=True):[m
+[32m+[m[32m                c1, c2, c3 = st.columns(3)[m
+[32m+[m[32m                year    = c1.number_input("Year", 2020, 2030, datetime.now().year)[m
+[32m+[m[32m                term    = c2.selectbox("Term", ["Term 1", "Term 2", "Term 3", "Term 4"])[m
+[32m+[m[32m                subject = c3.text_input("Subject")[m
+[32m+[m[32m                mark    = st.slider("Mark (%)", 0, 100, 75)[m
+[32m+[m[32m                if st.form_submit_button("💾 Save Grade", type="primary"):[m
+[32m+[m[32m                    if subject:[m
+[32m+[m[32m                        db.update_grade(target, int(year), term, subject, mark)[m
+[32m+[m[32m                        st.success("Grade saved!")[m
+[32m+[m[32m                    else:[m
+[32m+[m[32m                        st.error("Please enter a subject name.")[m
+[32m+[m
+[32m+[m[32m            g_df, _ = db.get_student_profile(target)[m
+[32m+[m[32m            if not g_df.empty:[m
+[32m+[m[32m                st.divider()[m
+[32m+[m[32m                term_order = ["Term 1","Term 2","Term 3","Term 4"][m
+[32m+[m[32m                g_df["term"] = pd.Categorical(g_df["term"], categories=term_order, ordered=True)[m
+[32m+[m[32m                g_df = g_df.sort_values(["year","term"])[m
+[32m+[m[32m                g_df["period"] = g_df["year"].astype(str) + " · " + g_df["term"].astype(str)[m
+[32m+[m
+[32m+[m[32m                fig = px.line([m
+[32m+[m[32m                    g_df, x="period", y="mark", color="subject", markers=True,[m
+[32m+[m[32m                    title=f"Performance History — {target}",[m
+[32m+[m[32m                    template="plotly_dark",[m
+[32m+[m[32m                    color_discrete_sequence=["#4f8ef7","#10b981","#a78bfa","#f59e0b","#f43f5e"],[m
+[32m+[m[32m                )[m
+[32m+[m[32m                fig.update_layout([m
+[32m+[m[32m                    paper_bgcolor="#13141f", plot_bgcolor="#0e0f18",[m
+[32m+[m[32m                    font_family="Outfit", font_color="#e2e4f0",[m
+[32m+[m[32m                    xaxis=dict(gridcolor="#1e2035"), yaxis=dict(gridcolor="#1e2035", range=[0,105]),[m
+[32m+[m[32m                )[m
+[32m+[m[32m                fig.add_hline(y=50, line_dash="dash", line_color="#f43f5e88", annotation_text="Pass Mark")[m
+[32m+[m[32m                st.plotly_chart(fig, use_container_width=True)[m
+[32m+[m
+[32m+[m[32m            st.divider()[m
+[32m+[m[32m            excel_data = db.export_to_excel()[m
+[32m+[m[32m            st.download_button([m
+[32m+[m[32m                "📥 Export Full Database (Excel)",[m
+[32m+[m[32m                data=excel_data,[m
+[32m+[m[32m                file_name=f"edutrack360_backup_{datetime.now().strftime('%Y%m%d')}.xlsx",[m
+[32m+[m[32m                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",[m
+[32m+[m[32m                use_container_width=True,[m
+[32m+[m[32m            )[m
+[32m+[m
+[32m+[m[32m    # ── TAB 2: User Management ──────────────────────────────[m
+[32m+[m[32m    with t_users:[m
+[32m+[m[32m        st.subheader("User Management Center")[m
+[32m+[m[32m        col_create, col_roster = st.columns([1, 2])[m
+[32m+[m
+[32m+[m[32m        with col_create:[m
+[32m+[m[32m            st.markdown("#### ➕ Create Account")[m
+[32m+[m[32m            with st.form("new_user_form", clear_on_submit=True):[m
+[32m+[m[32m                new_id   = st.text_input("User ID", placeholder="e.g. S003")[m
+[32m+[m[32m                new_name = st.text_input("Full Name")[m
+[32m+[m[32m                new_pw   = st.text_input("Initial Password", type="password")[m
+[32m+[m[32m                new_role = st.selectbox("Role", ["Student", "Admin"])[m
+[32m+[m[32m                if st.form_submit_button("Register User", type="primary", use_container_width=True):[m
+[32m+[m[32m                    if new_id and new_name and new_pw:[m
+[32m+[m[32m                        ok, msg = db.create_user(new_id, new_name, new_pw, new_role)[m
+[32m+[m[32m                        if ok: st.success(msg); st.rerun()[m
+[32m+[m[32m                        else:  st.error(msg)[m
+[32m+[m[32m                    else:[m
+[32m+[m[32m                        st.warning("All fields are required.")[m
+[32m+[m
+[32m+[m[32m        with col_roster:[m
+[32m+[m[32m            st.markdown("#### 📋 System Roster")[m
+[32m+[m[32m            users_df, _, _ = db.get_all_data_for_export()[m
+[32m+[m[32m            search = st.text_input("🔍 Search by name or ID", placeholder="Type to filter…")[m
+[32m+[m[32m            if search:[m
+[32m+[m[32m                users_df = users_df[[m
+[32m+[m[32m                    users_df["name"].str.contains(search, case=False) |[m
+[32m+[m[32m                    users_df["student_id"].str.contains(search, case=False)[m
+[32m+[m[32m                ][m
+[32m+[m
+[32m+[m[32m            for _, row in users_df.iterrows():[m
+[32m+[m[32m                with st.container():[m
+[32m+[m[32m                    color = "#f59e0b" if row["role"] == "Admin" else "#10b981"[m
+[32m+[m[32m                    st.markdown(f"""[m
+[32m+[m[32m                    <div class="et-card" style="margin-bottom:8px; padding:14px 18px;">[m
+[32m+[m[32m                        <div style="display:flex; align-items:center; justify-content:space-between;">[m
+[32m+[m[32m                            <div>[m
+[32m+[m[32m                                <span style="font-weight:700; font-size:14px;">{row['name']}</span>[m
+[32m+[m[32m                                <span style="color:#5a5d7a; font-size:12px; margin-left:10px;">{row['student_id']}</span>[m
+[32m+[m[32m                            </div>[m
+[32m+[m[32m                            <span class="et-badge" style="background:{color}22; color:{color}; border:1px solid {color}44;">[m
+[32m+[m[32m                                {row['role']}[m
+[32m+[m[32m                            </span>[m
+[32m+[m[32m                        </div>[m
+[32m+[m[32m                    </div>[m
+[32m+[m[32m                    """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m                    ca, cb, cc = st.columns([2, 1, 1])[m
+[32m+[m[32m                    new_pw_val = ca.text_input("New password", type="password", key=f"pw_{row['student_id']}", label_visibility="collapsed", placeholder="New password…")[m
+[32m+[m[32m                    if cb.button("Reset PW", key=f"reset_{row['student_id']}"):[m
+[32m+[m[32m                        if new_pw_val:[m
+[32m+[m[32m                            ok, m = db.reset_password(row["student_id"], new_pw_val)[m
+[32m+[m[32m                            st.success(m) if ok else st.error(m)[m
+[32m+[m[32m                    if cc.button("🗑️ Delete", key=f"del_{row['student_id']}"):[m
+[32m+[m[32m                        if row["student_id"] != st.session_state.user:[m
+[32m+[m[32m                            db.delete_user(row["student_id"])[m
+[32m+[m[32m                            st.rerun()[m
+[32m+[m[32m                        else:[m
+[32m+[m[32m                            st.error("Cannot delete your own account.")[m
+[32m+[m
+[32m+[m[32m    # ── TAB 3: Mass Event Tagging ───────────────────────────[m
+[32m+[m[32m    with t_tagging:[m
+[32m+[m[32m        st.subheader("Mass Event Portfolio Sync")[m
+[32m+[m[32m        st.info("Tag multiple students in one event to auto-populate their portfolios.")[m
+[32m+[m
+[32m+[m[32m        with st.form("event_sync"):[m
+[32m+[m[32m            e_title    = st.text_input("Event Name", placeholder="e.g. Annual Sports Meet 2025")[m
+[32m+[m[32m            e_desc     = st.text_area("Official Description / Achievement")[m
+[32m+[m[32m            e_skills   = st.text_input("Skills (comma-separated)", placeholder="Leadership, Teamwork")[m
+[32m+[m[32m            e_grade    = st.text_input("Academic Grade / Batch", placeholder="Grade 10")[m
+[32m+[m[32m            selected   = st.multiselect([m
+[32m+[m[32m                "Students Involved",[m
+[32m+[m[32m                options=students_df["student_id"],[m
+[32m+[m[32m                format_func=lambda x: f"{x} — {students_df[students_df['student_id']==x]['name'].values[0]}" if not students_df.empty else x,[m
+[32m+[m[32m            )[m
+[32m+[m[32m            if st.form_submit_button("🚀 Sync to Portfolios", type="primary", use_container_width=True):[m
+[32m+[m[32m                if e_title and selected:[m
+[32m+[m[32m                    for sid in selected:[m
+[32m+[m[32m                        db.save_activity(sid, e_title, e_desc, e_skills)[m
+[32m+[m[32m                        db.set_activity_grade(sid, e_title, e_grade)[m
+[32m+[m[32m                    st.success(f"Portfolios updated for {len(selected)} student(s)!")[m
+[32m+[m[32m                else:[m
+[32m+[m[32m                    st.error("Provide an event title and select at least one student.")[m
+[32m+[m
+[32m+[m[32m    # ── TAB 4: Bulk Import ──────────────────────────────────[m
+[32m+[m[32m    with t_bulk:[m
+[32m+[m[32m        st.subheader("Bulk Data Import")[m
+[32m+[m[32m        col_u, col_g = st.columns(2)[m
+[32m+[m
+[32m+[m[32m        with col_u:[m
+[32m+[m[32m            st.markdown("**👥 Bulk User Import**")[m
+[32m+[m[32m            st.caption("`CSV headers:` student_id, password, role, name")[m
+[32m+[m[32m            u_file = st.file_uploader("Upload Users CSV", type="csv", key="bulk_u")[m
+[32m+[m[32m            if u_file and st.button("Confirm User Import", key="conf_u"):[m
+[32m+[m[32m                df = pd.read_csv(u_file)[m
+[32m+[m[32m                count = 0[m
+[32m+[m[32m                for _, r in df.iterrows():[m
+[32m+[m[32m                    ok, _ = db.create_user(str(r["student_id"]), str(r["name"]), str(r["password"]), str(r["role"]))[m
+[32m+[m[32m                    if ok: count += 1[m
+[32m+[m[32m                st.success(f"Imported {count} user(s)!")[m
+[32m+[m
+[32m+[m[32m        with col_g:[m
+[32m+[m[32m            st.markdown("**📈 Bulk Grade Import**")[m
+[32m+[m[32m            st.caption("`CSV headers:` student_id, year, term, subject, mark")[m
+[32m+[m[32m            g_file = st.file_uploader("Upload Grades CSV", type="csv", key="bulk_g")[m
+[32m+[m[32m            if g_file and st.button("Confirm Grade Import", key="conf_g"):[m
+[32m+[m[32m                df = pd.read_csv(g_file)[m
+[32m+[m[32m                for _, r in df.iterrows():[m
+[32m+[m[32m                    db.update_grade(str(r["student_id"]), int(r["year"]), str(r["term"]), str(r["subject"]), int(r["mark"]))[m
+[32m+[m[32m                st.success(f"Imported {len(df)} grade record(s)!")[m
+[32m+[m
+[32m+[m[32m    # ── TAB 5: Evidence Audit ───────────────────────────────[m
+[32m+[m[32m    with t_audit:[m
+[32m+[m[32m        st.subheader("Evidence Verification Queue")[m
+[32m+[m[32m        with db._get_connection() as conn:[m
+[32m+[m[32m            pending = pd.read_sql("SELECT * FROM activities WHERE status='pending' ORDER BY date DESC", conn)[m
+[32m+[m
+[32m+[m[32m        if pending.empty:[m
+[32m+[m[32m            st.markdown("""[m
+[32m+[m[32m            <div style='text-align:center; padding:60px; color:#10b981;'>[m
+[32m+[m[32m                <div style='font-size:52px;'>✅</div>[m
+[32m+[m[32m                <div style='font-size:18px; font-weight:700; margin-top:12px;'>Queue Clear!</div>[m
+[32m+[m[32m                <div style='color:#5a5d7a; margin-top:6px;'>No pending evidence to review.</div>[m
+[32m+[m[32m            </div>[m
+[32m+[m[32m            """, unsafe_allow_html=True)[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            for _, r in pending.iterrows():[m
+[32m+[m[32m                with st.container():[m
+[32m+[m[32m                    st.markdown(f"""[m
+[32m+[m[32m                    <div class="et-pending">[m
+[32m+[m[32m                        <strong>{r['student_id']}</strong> — {r['title']}[m
+[32m+[m[32m                        <span style='float:right; font-size:12px; color:#5a5d7a;'>{r['date']}</span>[m
+[32m+[m[32m                        <br><span style='color:#e2e4f0; font-size:13px;'>{r['summary']}</span>[m
+[32m+[m[32m                        <br><span style='color:#a78bfa; font-size:12px;'>Skills: {r['skills']}</span>[m
+[32m+[m[32m                    </div>[m
+[32m+[m[32m                    """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m                    if r.get("file_path") and os.path.exists(str(r["file_path"])):[m
+[32m+[m[32m                        st.image(r["file_path"], width=200)[m
+[32m+[m[32m                    else:[m
+[32m+[m[32m                        st.caption("No image evidence attached.")[m
+[32m+[m
+[32m+[m[32m                    ca, cb = st.columns(2)[m
+[32m+[m[32m                    if ca.button("✅ Approve", key=f"app_{r['id']}"):[m
+[32m+[m[32m                        db.update_activity_status(r["id"], "approved")[m
+[32m+[m[32m                        st.rerun()[m
+[32m+[m[32m                    if cb.button("🗑️ Reject", key=f"rej_{r['id']}"):[m
+[32m+[m[32m                        db.delete_activity(r["id"])[m
+[32m+[m[32m                        st.rerun()[m
+[32m+[m
+[32m+[m[32m    # ── TAB 6: Gallery ──────────────────────────────────────[m
+[32m+[m[32m    with t_gallery:[m
+[32m+[m[32m        st.subheader("Approved Achievement Gallery")[m
+[32m+[m[32m        with db._get_connection() as conn:[m
+[32m+[m[32m            approved = pd.read_sql("SELECT * FROM activities WHERE status='approved' ORDER BY date DESC", conn)[m
+[32m+[m
+[32m+[m[32m        if approved.empty:[m
+[32m+[m[32m            st.info("No approved entries yet. Approve items in the Evidence Audit tab.")[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            cols = st.columns(2)[m
+[32m+[m[32m            for i, (_, r) in enumerate(approved.iterrows()):[m
+[32m+[m[32m                with cols[i % 2]:[m
+[32m+[m[32m                    st.markdown(f"""[m
+[32m+[m[32m                    <div class="et-approved">[m
+[32m+[m[32m                        <strong>{r['student_id']}</strong>[m
+[32m+[m[32m                        <span style='float:right; font-size:11px; color:#5a5d7a;'>{r['date']}</span>[m
+[32m+[m[32m                        <br><span style='font-size:15px; font-weight:700; color:#e2e4f0;'>{r['title']}</span>[m
+[32m+[m[32m                        <br><span style='font-size:12px; color:#a78bfa;'>{r.get('grade_section','')}</span>[m
+[32m+[m[32m                        <br><span style='font-size:13px; color:#c4c6d6; margin-top:4px; display:block;'>{r['summary']}</span>[m
+[32m+[m[32m                    </div>[m
+[32m+[m[32m                    """, unsafe_allow_html=True)[m
+[32m+[m[32m                    if r.get("file_path") and os.path.exists(str(r["file_path"])):[m
+[32m+[m[32m                        st.image(r["file_path"], use_container_width=True)[m
+[32m+[m
+[32m+[m[32m    # ── TAB 7: AI Insights ──────────────────────────────────[m
+[32m+[m[32m    with t_insight:[m
+[32m+[m[32m        st.subheader("🔭 AI Student Insights")[m
+[32m+[m[32m        st.info("AI-generated administrative perspective on individual students.")[m
+[32m+[m
+[32m+[m[32m        if students_df.empty:[m
+[32m+[m[32m            st.warning("No students registered yet.")[m
+[32m+[m[32m        elif ai_core is None:[m
+[32m+[m[32m            st.error("AI engine not configured. Add valid Groq API keys in app.py.")[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            target_ins = st.selectbox([m
+[32m+[m[32m                "Select Student to Analyse",[m
+[32m+[m[32m                options=students_df["student_id"],[m
+[32m+[m[32m                key="insight_sel",[m
+[32m+[m[32m                format_func=lambda x: f"{x} — {students_df[students_df['student_id']==x]['name'].values[0]}",[m
+[32m+[m[32m            )[m
+[32m+[m[32m            if st.button("🔭 Generate Administrative Insight", type="primary"):[m
+[32m+[m[32m                g_data, a_data = db.get_student_profile(target_ins)[m
+[32m+[m[32m                with st.spinner("AI is analysing student potential…"):[m
+[32m+[m[32m                    analysis = ai_core.get_career_roadmap(g_data, a_data, "ADMIN_MODE")[m
+[32m+[m
+[32m+[m[32m                st.divider()[m
+[32m+[m[32m                st.markdown(f"""[m
+[32m+[m[32m                <div class="et-card">[m
+[32m+[m[32m                    <div style="color:#e2e4f0; font-size:14px; line-height:1.9; white-space:pre-wrap;">{analysis}</div>[m
+[32m+[m[32m                </div>[m
+[32m+[m[32m                """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32m#  7. STUDENT PORTAL[m
+[32m+[m[32m# ═══════════════════════════════════════════════════════════[m
+[32m+[m[32melse:[m
+[32m+[m[32m    st.markdown(f'<div class="et-section-title">🎓 {st.session_state.name}\'s Portal</div>', unsafe_allow_html=True)[m
+[32m+[m[32m    st.markdown('<div class="et-section-sub">Your academic journey, portfolio, and career path — all in one place</div>', unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m    t_port, t_ai, t_career = st.tabs([[m
+[32m+[m[32m        "📂 My Portfolio",[m
+[32m+[m[32m        "💬 AI Achievement Journalist",[m
+[32m+[m[32m        "🤖 Career Mentor",[m
+[32m+[m[32m    ])[m
+[32m+[m
+[32m+[m[32m    uid = st.session_state.user[m
+[32m+[m[32m    g_data, a_data = db.get_student_profile(uid)[m
+[32m+[m
+[32m+[m[32m    GRADES = ["Grade 1","Grade 2","Grade 3","Grade 4","Grade 5","Grade 6",[m
+[32m+[m[32m              "Grade 7","Grade 8","Grade 9","Grade 10","Grade 11","Grade 12","University"][m
+[32m+[m
+[32m+[m[32m    # ── Portfolio ───────────────────────────────────────────[m
+[32m+[m[32m    with t_port:[m
+[32m+[m[32m        col_list, col_form = st.columns([2, 1])[m
+[32m+[m
+[32m+[m[32m        with col_form:[m
+[32m+[m[32m            st.markdown("#### 📝 Add Achievement")[m
+[32m+[m[32m            with st.form("manual_entry", clear_on_submit=True):[m
+[32m+[m[32m                m_title  = st.text_input("Project Title *", placeholder="e.g. Science Fair Winner")[m
+[32m+[m[32m                m_grade  = st.selectbox("Grade Level", GRADES, index=10)[m
+[32m+[m[32m                m_skills = st.text_input("Skills", placeholder="e.g. Leadership, Coding")[m
+[32m+[m[32m                m_desc   = st.text_area("Summary", placeholder="Describe your achievement…", height=110)[m
+[32m+[m[32m                m_img    = st.file_uploader("Evidence Image (optional)", type=["jpg","jpeg","png"])[m
+[32m+[m
+[32m+[m[32m                if st.form_submit_button("➕ Save Achievement", type="primary", use_container_width=True):[m
+[32m+[m[32m                    if m_title:[m
+[32m+[m[32m                        path = pf_manager.save_evidence(uid, m_img) if m_img else None[m
+[32m+[m[32m                        db.save_activity(uid, m_title, m_desc, m_skills, path)[m
+[32m+[m[32m                        db.set_activity_grade(uid, m_title, m_grade)[m
+[32m+[m[32m                        st.success("Achievement saved! Pending admin review.")[m
+[32m+[m[32m                        st.rerun()[m
+[32m+[m[32m                    else:[m
+[32m+[m[32m                        st.error("Title is required.")[m
+[32m+[m
+[32m+[m[32m        with col_list:[m
+[32m+[m[32m            st.markdown("#### 📂 Your Portfolio")[m
+[32m+[m
+[32m+[m[32m            # Export button[m
+[32m+[m[32m            if not a_data.empty:[m
+[32m+[m[32m                approved_count = len(a_data[a_data["status"] == "approved"])[m
+[32m+[m[32m                st.caption(f"{len(a_data)} total items · {approved_count} approved")[m
+[32m+[m
+[32m+[m[32m            _, a_fresh = db.get_student_profile(uid)[m
+[32m+[m[32m            if a_fresh.empty:[m
+[32m+[m[32m                st.markdown("""[m
+[32m+[m[32m                <div style='text-align:center; padding:40px; color:#5a5d7a;'>[m
+[32m+[m[32m                    <div style='font-size:40px;'>📂</div>[m
+[32m+[m[32m                    <div style='margin-top:8px;'>No achievements yet. Add your first one!</div>[m
+[32m+[m[32m                </div>[m
+[32m+[m[32m                """, unsafe_allow_html=True)[m
+[32m+[m[32m            else:[m
+[32m+[m[32m                for _, row in a_fresh.iterrows():[m
+[32m+[m[32m                    status_color = "#10b981" if row["status"] == "approved" else "#f59e0b"[m
+[32m+[m[32m                    status_label = "✓ Approved" if row["status"] == "approved" else "⏳ Pending"[m
+[32m+[m
+[32m+[m[32m                    with st.container():[m
+[32m+[m[32m                        st.markdown(f"""[m
+[32m+[m[32m                        <div class="et-card" style="padding:16px 18px;">[m
+[32m+[m[32m                            <div style="display:flex; align-items:center; justify-content:space-between;">[m
+[32m+[m[32m                                <span style="font-weight:700; font-size:15px; color:#e2e4f0;">{row['title']}</span>[m
+[32m+[m[32m                                <span class="et-badge" style="background:{status_color}22; color:{status_color}; border:1px solid {status_color}44; font-size:11px;">[m
+[32m+[m[32m                                    {status_label}[m
+[32m+[m[32m                                </span>[m
+[32m+[m[32m                            </div>[m
+[32m+[m[32m                            <div style="font-size:12px; color:#5a5d7a; margin:4px 0 8px;">[m
+[32m+[m[32m                                {row.get('grade_section','N/A')} · {row['date']}[m
+[32m+[m[32m                            </div>[m
+[32m+[m[32m                            <div style="font-size:13px; color:#c4c6d6; line-height:1.5;">{row['summary']}</div>[m
+[32m+[m[32m                            <div style="font-size:12px; color:#a78bfa; margin-top:6px;">Skills: {row['skills']}</div>[m
+[32m+[m[32m                        </div>[m
+[32m+[m[32m                        """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m                        if row.get("file_path") and os.path.exists(str(row["file_path"])):[m
+[32m+[m[32m                            st.image(row["file_path"], width=260)[m
+[32m+[m
+[32m+[m[32m                        if st.button("🗑️ Delete", key=f"del_act_{row['id']}"):[m
+[32m+[m[32m                            db.delete_activity(row["id"])[m
+[32m+[m[32m                            st.rerun()[m
+[32m+[m[32m                        st.markdown("---")[m
+[32m+[m
+[32m+[m[32m    # ── AI Journalist ───────────────────────────────────────[m
+[32m+[m[32m    with t_ai:[m
+[32m+[m[32m        col_h, col_r = st.columns([3,1])[m
+[32m+[m[32m        col_h.markdown("#### 💬 Achievement Journalist")[m
+[32m+[m[32m        if col_r.button("🔄 New Interview"):[m
+[32m+[m[32m            st.session_state.update([m
+[32m+[m[32m                interview_complete=False, chat_history=[],[m
+[32m+[m[32m                interview_counter=-1, pending_project=None,[m
+[32m+[m[32m            )[m
+[32m+[m[32m            st.rerun()[m
+[32m+[m
+[32m+[m[32m        if ai_core is None:[m
+[32m+[m[32m            st.error("AI engine not configured. Add valid Groq API keys in app.py.")[m
+[32m+[m[32m            st.stop()[m
+[32m+[m
+[32m+[m[32m        # Phase A: grade selection[m
+[32m+[m[32m        if st.session_state.interview_counter == -1:[m
+[32m+[m[32m            st.session_state.event_grade_context = st.selectbox([m
+[32m+[m[32m                "Which grade does this achievement belong to?", GRADES, index=10[m
+[32m+[m[32m            )[m
+[32m+[m[32m            st.info("💡 Start below by briefly describing your achievement.")[m
+[32m+[m
+[32m+[m[32m        # Show history[m
+[32m+[m[32m        for msg in st.session_state.chat_history:[m
+[32m+[m[32m            with st.chat_message(msg["role"]):[m
+[32m+[m[32m                st.markdown(msg["content"])[m
+[32m+[m
+[32m+[m[32m        # Phase B: active interview[m
+[32m+[m[32m        if not st.session_state.interview_complete:[m
+[32m+[m[32m            progress_val = min((st.session_state.interview_counter + 2) / 6, 1.0)[m
+[32m+[m[32m            st.progress(progress_val, text=f"Interview depth: {int(progress_val*100)}%")[m
+[32m+[m
+[32m+[m[32m            if prompt := st.chat_input("Tell me about your achievement…"):[m
+[32m+[m[32m                st.session_state.interview_counter += 1[m
+[32m+[m[32m                st.session_state.chat_history.append({"role":"user","content":prompt})[m
+[32m+[m
+[32m+[m[32m                with st.spinner("Journalist is typing…"):[m
+[32m+[m[32m                    response = ai_core.get_ai_response([m
+[32m+[m[32m                        prompt,[m
+[32m+[m[32m                        st.session_state.chat_history,[m
+[32m+[m[32m                        st.session_state.interview_counter,[m
+[32m+[m[32m                    )[m
+[32m+[m
+[32m+[m[32m                st.session_state.chat_history.append({"role":"assistant","content":response})[m
+[32m+[m
+[32m+[m[32m                if "SAVE_DATA" in response:[m
+[32m+[m[32m                    try:[m
+[32m+[m[32m                        raw = response.split("SAVE_DATA")[1].strip(": ").split("|")[m
+[32m+[m[32m                        st.session_state.pending_project = {[m
+[32m+[m[32m                            "grade":   st.session_state.event_grade_context,[m
+[32m+[m[32m                            "title":   raw[1].strip(),[m
+[32m+[m[32m                            "skills":  raw[2].strip(),[m
+[32m+[m[32m                            "summary": raw[3].strip(),[m
+[32m+[m[32m                        }[m
+[32m+[m[32m                        st.session_state.interview_complete = True[m
+[32m+[m[32m                    except Exception:[m
+[32m+[m[32m                        st.error("AI format error. Please reply once more.")[m
+[32m+[m
+[32m+[m[32m                st.rerun()[m
+[32m+[m
+[32m+[m[32m        # Phase C: confirm + upload[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            proj = st.session_state.pending_project[m
+[32m+[m[32m            st.success("📝 Interview Complete! Review your report below.")[m
+[32m+[m[32m            c1, c2 = st.columns(2)[m
+[32m+[m[32m            with c1:[m
+[32m+[m[32m                st.markdown(f"""[m
+[32m+[m[32m                <div class="et-card">[m
+[32m+[m[32m                    <div style="font-size:12px; color:#5a5d7a; margin-bottom:4px;">PROJECT</div>[m
+[32m+[m[32m                    <div style="font-size:18px; font-weight:800; color:#e2e4f0;">{proj['title']}</div>[m
+[32m+[m[32m                    <div style="font-size:12px; color:#a78bfa; margin:6px 0;">{proj['grade']}</div>[m
+[32m+[m[32m                    <div style="font-size:13px; color:#c4c6d6; line-height:1.6;">{proj['summary']}</div>[m
+[32m+[m[32m                    <div style="font-size:12px; color:#10b981; margin-top:10px;">Skills: {proj['skills']}</div>[m
+[32m+[m[32m                </div>[m
+[32m+[m[32m                """, unsafe_allow_html=True)[m
+[32m+[m
+[32m+[m[32m            with c2:[m
+[32m+[m[32m                with st.form("finalize_ai"):[m
+[32m+[m[32m                    up_img = st.file_uploader("Upload Evidence Image (mandatory)", type=["jpg","png","jpeg"])[m
+[32m+[m[32m                    if st.form_submit_button("🚀 Finalise & Save to Portfolio", type="primary", use_container_width=True):[m
+[32m+[m[32m                        if up_img:[m
+[32m+[m[32m                            path = pf_manager.save_evidence(uid, up_img)[m
+[32m+[m[32m                            db.save_activity(uid, proj["title"], proj["summary"], proj["skills"], path)[m
+[32m+[m[32m                            db.set_activity_grade(uid, proj["title"], proj["grade"])[m
+[32m+[m[32m                            st.session_state.update([m
+[32m+[m[32m                                interview_complete=False, chat_history=[],[m
+[32m+[m[32m                                interview_counter=-1, pending_project=None,[m
+[32m+[m[32m                            )[m
+[32m+[m[32m                            st.success("Saved! Check your portfolio.")[m
+[32m+[m[32m                            st.rerun()[m
+[32m+[m[32m                        else:[m
+[32m+[m[32m                            st.error("Please upload an image as evidence.")[m
+[32m+[m
+[32m+[m[32m    # ── Career Mentor ───────────────────────────────────────[m
+[32m+[m[32m    with t_career:[m
+[32m+[m[32m        st.markdown("#### 🤖 Career Mentor")[m
+[32m+[m
+[32m+[m[32m        if ai_core is None:[m
+[32m+[m[32m            st.error("AI engine not configured. Add valid Groq API keys in app.py.")[m
+[32m+[m[32m            st.stop()[m
+[32m+[m
+[32m+[m[32m        if not st.session_state.hobbies_set:[m
+[32m+[m[32m            with st.form("hobbies_form"):[m
+[32m+[m[32m                h = st.text_area([m
+[32m+[m[32m                    "Tell the AI your hobbies and dream careers",[m
+[32m+[m[32m                    placeholder="e.g. I love coding, robotics, and want to work in AI or game development…",[m
+[32m+[m[32m                    height=110,[m
+[32m+[m[32m                )[m
+[32m+[m[32m                if st.form_submit_button("🚀 Initialise Mentor", type="primary"):[m
+[32m+[m[32m                    if h.strip():[m
+[32m+[m[32m                        intro = ai_core.get_career_roadmap([m
+[32m+[m[32m                            g_data, a_data,[m
+[32m+[m[32m                            f"Student just introduced themselves. Hobbies/Goals: {h}. "[m
+[32m+[m[32m                            "Give a warm 2-sentence welcome and one specific career suggestion based on their interests and grades."[m
+[32m+[m[32m                        )[m
+[32m+[m[32m                        st.session_state.update([m
+[32m+[m[32m                            hobbies_set=True,[m
+[32m+[m[32m                            roadmap_chat=[{"role":"assistant","content":intro}],[m
+[32m+[m[32m                        )[m
+[32m+[m[32m                        st.rerun()[m
+[32m+[m[32m                    else:[m
+[32m+[m[32m                        st.warning("Please enter at least a few words about yourself.")[m
+[32m+[m[32m        else:[m
+[32m+[m[32m            for msg in st.session_state.roadmap_chat:[m
+[32m+[m[32m                with st.chat_message(msg["role"]):[m
+[32m+[m[32m                    st.markdown(msg["content"])[m
+[32m+[m
+[32m+[m[32m            if q := st.chat_input("Ask about your career path…"):[m
+[32m+[m[32m                st.session_state.roadmap_chat.append({"role":"user","content":q})[m
+[32m+[m[32m                with st.spinner("Mentor is thinking…"):[m
+[32m+[m[32m                    answer = ai_core.get_career_roadmap(g_data, a_data, q)[m
+[32m+[m[32m                st.session_state.roadmap_chat.append({"role":"assistant","content":answer})[m
+[32m+[m[32m                st.rerun()[m
+[32m+[m
+[32m+[m[32m            if st.button("🔄 Reset Mentor"):[m
+[32m+[m[32m                st.session_state.update(hobbies_set=False, roadmap_chat=[])[m
+[32m+[m[32m                st.rerun()[m
+[1mdiff --git a/check_users (1).py b/check_users (1).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..21c19bf[m
+[1m--- /dev/null[m
+[1m+++ b/check_users (1).py[m	
+[36m@@ -0,0 +1,41 @@[m
+[32m+[m[32m"""[m
+[32m+[m[32mEduTrack 360 — User Checker Utility[m
+[32m+[m[32mRun from the project root:[m
+[32m+[m[32m    python check_users.py[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32mimport sqlite3[m
+[32m+[m[32mimport argparse[m
+[32m+[m
+[32m+[m[32mDEFAULT_DB = "school_portal.db"[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef list_users(db_path: str) -> None:[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        conn = sqlite3.connect(db_path)[m
+[32m+[m[32m        rows = conn.execute([m
+[32m+[m[32m            "SELECT student_id, role, name FROM users ORDER BY role, name"[m
+[32m+[m[32m        ).fetchall()[m
+[32m+[m[32m        conn.close()[m
+[32m+[m[32m    except sqlite3.OperationalError as e:[m
+[32m+[m[32m        print(f"❌  Could not open database '{db_path}': {e}")[m
+[32m+[m[32m        return[m
+[32m+[m
+[32m+[m[32m    if not rows:[m
+[32m+[m[32m        print("⚠️  No users found — the database is empty.")[m
+[32m+[m[32m        return[m
+[32m+[m
+[32m+[m[32m    print(f"\n{'─'*50}")[m
+[32m+[m[32m    print(f"  EduTrack 360 — Registered Users ({len(rows)} total)")[m
+[32m+[m[32m    print(f"{'─'*50}")[m
+[32m+[m[32m    for sid, role, name in rows:[m
+[32m+[m[32m        tag = "👑 Admin  " if role == "Admin" else "🎓 Student"[m
+[32m+[m[32m        print(f"  {tag} │ ID: {sid:<12} │ {name}")[m
+[32m+[m[32m    print(f"{'─'*50}\n")[m
+[32m+[m
+[32m+[m
+[32m+[m[32mif __name__ == "__main__":[m
+[32m+[m[32m    parser = argparse.ArgumentParser(description="List all EduTrack 360 users.")[m
+[32m+[m[32m    parser.add_argument("--db", default=DEFAULT_DB, help="SQLite database file path")[m
+[32m+[m[32m    args = parser.parse_args()[m
+[32m+[m[32m    list_users(args.db)[m
+[1mdiff --git a/check_users (2).py b/check_users (2).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..21c19bf[m
+[1m--- /dev/null[m
+[1m+++ b/check_users (2).py[m	
+[36m@@ -0,0 +1,41 @@[m
+[32m+[m[32m"""[m
+[32m+[m[32mEduTrack 360 — User Checker Utility[m
+[32m+[m[32mRun from the project root:[m
+[32m+[m[32m    python check_users.py[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32mimport sqlite3[m
+[32m+[m[32mimport argparse[m
+[32m+[m
+[32m+[m[32mDEFAULT_DB = "school_portal.db"[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef list_users(db_path: str) -> None:[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        conn = sqlite3.connect(db_path)[m
+[32m+[m[32m        rows = conn.execute([m
+[32m+[m[32m            "SELECT student_id, role, name FROM users ORDER BY role, name"[m
+[32m+[m[32m        ).fetchall()[m
+[32m+[m[32m        conn.close()[m
+[32m+[m[32m    except sqlite3.OperationalError as e:[m
+[32m+[m[32m        print(f"❌  Could not open database '{db_path}': {e}")[m
+[32m+[m[32m        return[m
+[32m+[m
+[32m+[m[32m    if not rows:[m
+[32m+[m[32m        print("⚠️  No users found — the database is empty.")[m
+[32m+[m[32m        return[m
+[32m+[m
+[32m+[m[32m    print(f"\n{'─'*50}")[m
+[32m+[m[32m    print(f"  EduTrack 360 — Registered Users ({len(rows)} total)")[m
+[32m+[m[32m    print(f"{'─'*50}")[m
+[32m+[m[32m    for sid, role, name in rows:[m
+[32m+[m[32m        tag = "👑 Admin  " if role == "Admin" else "🎓 Student"[m
+[32m+[m[32m        print(f"  {tag} │ ID: {sid:<12} │ {name}")[m
+[32m+[m[32m    print(f"{'─'*50}\n")[m
+[32m+[m
+[32m+[m
+[32m+[m[32mif __name__ == "__main__":[m
+[32m+[m[32m    parser = argparse.ArgumentParser(description="List all EduTrack 360 users.")[m
+[32m+[m[32m    parser.add_argument("--db", default=DEFAULT_DB, help="SQLite database file path")[m
+[32m+[m[32m    args = parser.parse_args()[m
+[32m+[m[32m    list_users(args.db)[m
+[1mdiff --git a/database (1).py b/database (1).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..1058d0a[m
+[1m--- /dev/null[m
+[1m+++ b/database (1).py[m	
+[36m@@ -0,0 +1,165 @@[m
+[32m+[m[32mimport sqlite3[m
+[32m+[m[32mimport pandas as pd[m
+[32m+[m[32mimport bcrypt[m
+[32m+[m[32mimport io[m
+[32m+[m[32mfrom datetime import datetime[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass DatabaseManager:[m
+[32m+[m[32m    def __init__(self, db_path="school_portal.db"):[m
+[32m+[m[32m        self.db_path = db_path[m
+[32m+[m[32m        self._init_db()[m
+[32m+[m
+[32m+[m[32m    def _get_connection(self):[m
+[32m+[m[32m        return sqlite3.connect(self.db_path, check_same_thread=False)[m
+[32m+[m
+[32m+[m[32m    def _init_db(self):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.execute('''CREATE TABLE IF NOT EXISTS users ([m
+[32m+[m[32m                student_id  TEXT PRIMARY KEY,[m
+[32m+[m[32m                password    BLOB,[m
+[32m+[m[32m                role        TEXT,[m
+[32m+[m[32m                name        TEXT[m
+[32m+[m[32m            )''')[m
+[32m+[m
+[32m+[m[32m            conn.execute('''CREATE TABLE IF NOT EXISTS activities ([m
+[32m+[m[32m                id            INTEGER PRIMARY KEY AUTOINCREMENT,[m
+[32m+[m[32m                student_id    TEXT,[m
+[32m+[m[32m                title         TEXT,[m
+[32m+[m[32m                summary       TEXT,[m
+[32m+[m[32m                skills        TEXT,[m
+[32m+[m[32m                date          TEXT,[m
+[32m+[m[32m                file_path     TEXT,[m
+[32m+[m[32m                grade_section TEXT,[m
+[32m+[m[32m                status        TEXT DEFAULT 'pending'[m
+[32m+[m[32m            )''')[m
+[32m+[m
+[32m+[m[32m            conn.execute('''CREATE TABLE IF NOT EXISTS grades ([m
+[32m+[m[32m                student_id TEXT,[m
+[32m+[m[32m                year       INTEGER,[m
+[32m+[m[32m                term       TEXT,[m
+[32m+[m[32m                subject    TEXT,[m
+[32m+[m[32m                mark       INTEGER[m
+[32m+[m[32m            )''')[m
+[32m+[m
+[32m+[m[32m            # Auto-migrate missing columns[m
+[32m+[m[32m            cursor = conn.execute("PRAGMA table_info(activities)")[m
+[32m+[m[32m            existing = [c[1] for c in cursor.fetchall()][m
+[32m+[m[32m            for col, typ in [("status","TEXT DEFAULT 'pending'"), ("grade_section","TEXT"), ("file_path","TEXT")]:[m
+[32m+[m[32m                if col not in existing:[m
+[32m+[m[32m                    conn.execute(f"ALTER TABLE activities ADD COLUMN {col} {typ}")[m
+[32m+[m
+[32m+[m[32m            # Create default admin if none exists[m
+[32m+[m[32m            if not conn.execute("SELECT 1 FROM users WHERE role='Admin'").fetchone():[m
+[32m+[m[32m                hashed = bcrypt.hashpw("admin123".encode(), bcrypt.gensalt())[m
+[32m+[m[32m                conn.execute("INSERT INTO users VALUES (?,?,?,?)",[m
+[32m+[m[32m                             ("admin", hashed, "Admin", "System Administrator"))[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    # ── Auth ────────────────────────────────────────────────[m
+[32m+[m[32m    def verify_login(self, sid, pwd):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.row_factory = sqlite3.Row[m
+[32m+[m[32m            user = conn.execute("SELECT * FROM users WHERE student_id=?", (sid,)).fetchone()[m
+[32m+[m[32m            if user and bcrypt.checkpw(pwd.encode(), user["password"]):[m
+[32m+[m[32m                return user[m
+[32m+[m[32m        return None[m
+[32m+[m
+[32m+[m[32m    def create_user(self, sid, name, password, role="Student"):[m
+[32m+[m[32m        hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            with self._get_connection() as conn:[m
+[32m+[m[32m                conn.execute("INSERT INTO users (student_id, password, role, name) VALUES (?,?,?,?)",[m
+[32m+[m[32m                             (sid, hashed, role, name))[m
+[32m+[m[32m                conn.commit()[m
+[32m+[m[32m            return True, f"✅ User '{name}' created successfully!"[m
+[32m+[m[32m        except sqlite3.IntegrityError:[m
+[32m+[m[32m            return False, "❌ User ID already exists."[m
+[32m+[m
+[32m+[m[32m    def reset_password(self, sid, new_password):[m
+[32m+[m[32m        hashed = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt())[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            with self._get_connection() as conn:[m
+[32m+[m[32m                conn.execute("UPDATE users SET password=? WHERE student_id=?", (hashed, sid))[m
+[32m+[m[32m                conn.commit()[m
+[32m+[m[32m            return True, "✅ Password updated."[m
+[32m+[m[32m        except Exception as e:[m
+[32m+[m[32m            return False, str(e)[m
+[32m+[m
+[32m+[m[32m    def delete_user(self, sid):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.execute("DELETE FROM users WHERE student_id=?", (sid,))[m
+[32m+[m[32m            conn.execute("DELETE FROM grades WHERE student_id=?", (sid,))[m
+[32m+[m[32m            conn.execute("DELETE FROM activities WHERE student_id=?", (sid,))[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    # ── Portfolio ───────────────────────────────────────────[m
+[32m+[m[32m    def save_activity(self, sid, title, summary, skills, path=None, status="pending"):[m
+[32m+[m[32m        date_str = datetime.now().strftime("%Y-%m-%d")[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.execute([m
+[32m+[m[32m                "INSERT INTO activities (student_id,title,summary,skills,date,file_path,status) VALUES (?,?,?,?,?,?,?)",[m
+[32m+[m[32m                (sid, title, summary, skills, date_str, path, status)[m
+[32m+[m[32m            )[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    def update_activity_status(self, activity_id, new_status):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.execute("UPDATE activities SET status=? WHERE id=?", (new_status, activity_id))[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    def delete_activity(self, activity_id):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.execute("DELETE FROM activities WHERE id=?", (activity_id,))[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    def set_activity_grade(self, sid, title, grade_section):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            conn.execute("UPDATE activities SET grade_section=? WHERE student_id=? AND title=?",[m
+[32m+[m[32m                         (grade_section, sid, title))[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    # ── Grades ──────────────────────────────────────────────[m
+[32m+[m[32m    def update_grade(self, sid, year, term, subject, mark):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            exists = conn.execute([m
+[32m+[m[32m                "SELECT 1 FROM grades WHERE student_id=? AND year=? AND term=? AND subject=?",[m
+[32m+[m[32m                (sid, year, term, subject)[m
+[32m+[m[32m            ).fetchone()[m
+[32m+[m[32m            if exists:[m
+[32m+[m[32m                conn.execute([m
+[32m+[m[32m                    "UPDATE grades SET mark=? WHERE student_id=? AND year=? AND term=? AND subject=?",[m
+[32m+[m[32m                    (mark, sid, year, term, subject)[m
+[32m+[m[32m                )[m
+[32m+[m[32m            else:[m
+[32m+[m[32m                conn.execute([m
+[32m+[m[32m                    "INSERT INTO grades (student_id,year,term,subject,mark) VALUES (?,?,?,?,?)",[m
+[32m+[m[32m                    (sid, year, term, subject, mark)[m
+[32m+[m[32m                )[m
+[32m+[m[32m            conn.commit()[m
+[32m+[m
+[32m+[m[32m    # ── Data retrieval ──────────────────────────────────────[m
+[32m+[m[32m    def get_student_profile(self, sid):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            grades = pd.read_sql("SELECT * FROM grades WHERE student_id=?", conn, params=(sid,))[m
+[32m+[m[32m            activities = pd.read_sql([m
+[32m+[m[32m                "SELECT * FROM activities WHERE student_id=? ORDER BY date DESC", conn, params=(sid,)[m
+[32m+[m[32m            )[m
+[32m+[m[32m        return grades, activities[m
+[32m+[m
+[32m+[m[32m    def get_all_data_for_export(self):[m
+[32m+[m[32m        with self._get_connection() as conn:[m
+[32m+[m[32m            users      = pd.read_sql("SELECT student_id, role, name FROM users", conn)[m
+[32m+[m[32m            grades     = pd.read_sql("SELECT * FROM grades", conn)[m
+[32m+[m[32m            activities = pd.read_sql("SELECT * FROM activities", conn)[m
+[32m+[m[32m        return users, grades, activities[m
+[32m+[m
+[32m+[m[32m    # ── Export ──────────────────────────────────────────────[m
+[32m+[m[32m    def export_to_excel(self):[m
+[32m+[m[32m        users, grades, activities = self.get_all_data_for_export()[m
+[32m+[m[32m        output = io.BytesIO()[m
+[32m+[m[32m        with pd.ExcelWriter(output, engine="xlsxwriter") as writer:[m
+[32m+[m[32m            users.to_excel(writer, sheet_name="Users", index=False)[m
+[32m+[m[32m            grades.to_excel(writer, sheet_name="Academic_Grades", index=False)[m
+[32m+[m[32m            activities.to_excel(writer, sheet_name="Portfolio_Activities", index=False)[m
+[32m+[m[32m        return output.getvalue()[m
+[1mdiff --git a/init_db (1).py b/init_db (1).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..dda02c8[m
+[1m--- /dev/null[m
+[1m+++ b/init_db (1).py[m	
+[36m@@ -0,0 +1,56 @@[m
+[32m+[m[32m"""[m
+[32m+[m[32mEduTrack 360 — Database Initialiser[m
+[32m+[m[32mRun this once before launching the app:[m
+[32m+[m[32m    python init_db.py[m
+[32m+[m[32m"""[m
+[32m+[m
+[32m+[m[32mimport sqlite3[m
+[32m+[m[32mimport bcrypt[m
+[32m+[m[32mimport argparse[m
+[32m+[m
+[32m+[m[32mDEFAULT_DB   = "school_portal.db"[m
+[32m+[m[32mDEFAULT_ID   = "owner"[m
+[32m+[m[32mDEFAULT_PW   = "1234567890"[m
+[32m+[m[32mDEFAULT_NAME = "Head Admin"[m
+[32m+[m
+[32m+[m
+[32m+[m[32mdef create_admin(db_path: str, user_id: str, password: str, name: str) -> None:[m
+[32m+[m[32m    conn = sqlite3.connect(db_path)[m
+[32m+[m[32m    cur  = conn.cursor()[m
+[32m+[m
+[32m+[m[32m    # Ensure the users table exists[m
+[32m+[m[32m    cur.execute('''[m
+[32m+[m[32m        CREATE TABLE IF NOT EXISTS users ([m
+[32m+[m[32m            student_id TEXT PRIMARY KEY,[m
+[32m+[m[32m            password   BLOB,[m
+[32m+[m[32m            role       TEXT,[m
+[32m+[m[32m            name       TEXT[m
+[32m+[m[32m        )[m
+[32m+[m[32m    ''')[m
+[32m+[m
+[32m+[m[32m    hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())[m
+[32m+[m
+[32m+[m[32m    try:[m
+[32m+[m[32m        cur.execute([m
+[32m+[m[32m            "INSERT INTO users (student_id, password, role, name) VALUES (?, ?, ?, ?)",[m
+[32m+[m[32m            (user_id, hashed, "Admin", name),[m
+[32m+[m[32m        )[m
+[32m+[m[32m        conn.commit()[m
+[32m+[m[32m        print(f"✅  Admin account created.")[m
+[32m+[m[32m        print(f"    Login ID : {user_id}")[m
+[32m+[m[32m        print(f"    Password : {password}")[m
+[32m+[m[32m    except sqlite3.IntegrityError:[m
+[32m+[m[32m        print(f"⚠️  Account '{user_id}' already exists — no changes made.")[m
+[32m+[m[32m    finally:[m
+[32m+[m[32m        conn.close()[m
+[32m+[m
+[32m+[m
+[32m+[m[32mif __name__ == "__main__":[m
+[32m+[m[32m    parser = argparse.ArgumentParser(description="Initialise EduTrack 360 database.")[m
+[32m+[m[32m    parser.add_argument("--db",       default=DEFAULT_DB,   help="SQLite database file path")[m
+[32m+[m[32m    parser.add_argument("--id",       default=DEFAULT_ID,   help="Admin user ID")[m
+[32m+[m[32m    parser.add_argument("--password", default=DEFAULT_PW,   help="Admin password")[m
+[32m+[m[32m    parser.add_argument("--name",     default=DEFAULT_NAME, help="Admin display name")[m
+[32m+[m[32m    args = parser.parse_args()[m
+[32m+[m
+[32m+[m[32m    create_admin(args.db, args.id, args.password, args.name)[m
+[1mdiff --git a/portfolio_manager (1).py b/portfolio_manager (1).py[m
+[1mnew file mode 100644[m
+[1mindex 0000000..4f7022f[m
+[1m--- /dev/null[m
+[1m+++ b/portfolio_manager (1).py[m	
+[36m@@ -0,0 +1,62 @@[m
+[32m+[m[32mimport os[m
+[32m+[m[32mfrom datetime import datetime[m
+[32m+[m
+[32m+[m
+[32m+[m[32mclass PortfolioManager:[m
+[32m+[m[32m    """[m
+[32m+[m[32m    Handles saving uploaded evidence images to a local folder structure.[m
+[32m+[m
+[32m+[m[32m    Storage layout:[m
+[32m+[m[32m        student_evidence/[m
+[32m+[m[32m            <student_id>/[m
+[32m+[m[32m                evidence_<timestamp>.<ext>[m
+[32m+[m[32m    """[m
+[32m+[m
+[32m+[m[32m    def __init__(self, storage_dir: str = "student_evidence"):[m
+[32m+[m[32m        self.storage_dir = storage_dir[m
+[32m+[m[32m        os.makedirs(self.storage_dir, exist_ok=True)[m
+[32m+[m
+[32m+[m[32m    def save_evidence(self, student_id: str, uploaded_file) -> str:[m
+[32m+[m[32m        """[m
+[32m+[m[32m        Saves a Streamlit UploadedFile to disk and returns the file path.[m
+[32m+[m
+[32m+[m[32m        Args:[m
+[32m+[m[32m            student_id:    The student's unique ID string.[m
+[32m+[m[32m            uploaded_file: A Streamlit UploadedFile object.[m
+[32m+[m
+[32m+[m[32m        Returns:[m
+[32m+[m[32m            The absolute (or relative) path to the saved file.[m
+[32m+[m[32m        """[m
+[32m+[m[32m        student_dir = os.path.join(self.storage_dir, str(student_id))[m
+[32m+[m[32m        os.makedirs(student_dir, exist_ok=True)[m
+[32m+[m
+[32m+[m[32m        ext = uploaded_file.name.rsplit(".", 1)[-1].lower()[m
+[32m+[m[32m        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")[m
+[32m+[m[32m        filename = f"evidence_{timestamp}.{ext}"[m
+[32m+[m[32m        full_path = os.path.join(student_dir, filename)[m
+[32m+[m
+[32m+[m[32m        with open(full_path, "wb") as f:[m
+[32m+[m[32m            f.write(uploaded_file.getbuffer())[m
+[32m+[m
+[32m+[m[32m        return full_path[m
+[32m+[m
+[32m+[m[32m    def list_evidence(self, student_id: str) -> list[str]:[m
+[32m+[m[32m        """Returns a list of file paths for a given student."""[m
+[32m+[m[32m        student_dir = os.path.join(self.storage_dir, str(student_id))[m
+[32m+[m[32m        if not os.path.exists(student_dir):[m
+[32m+[m[32m            return [][m
+[32m+[m[32m        return [[m
+[32m+[m[32m            os.path.join(student_dir, f)[m
+[32m+[m[32m            for f in sorted(os.listdir(student_dir))[m
+[32m+[m[32m            if f.startswith("evidence_")[m
+[32m+[m[32m        ][m
+[32m+[m
+[32m+[m[32m    def delete_evidence(self, file_path: str) -> bool:[m
+[32m+[m[32m        """Deletes a file from disk. Returns True on success."""[m
+[32m+[m[32m        try:[m
+[32m+[m[32m            if os.path.exists(file_path):[m
+[32m+[m[32m                os.remove(file_path)[m
+[32m+[m[32m                return True[m
+[32m+[m[32m        except OSError:[m
+[32m+[m[32m            pass[m
+[32m+[m[32m        return False[m
+[1mdiff --git a/requirements.txt b/requirements.txt[m
+[1mnew file mode 100644[m
+[1mindex 0000000..4bae9b5[m
+[1m--- /dev/null[m
+[1m+++ b/requirements.txt[m
+[36m@@ -0,0 +1,7 @@[m
+[32m+[m[32mstreamlit>=1.32.0[m
+[32m+[m[32mpandas>=2.0.0[m
+[32m+[m[32mplotly>=5.18.0[m
+[32m+[m[32mbcrypt>=4.0.0[m
+[32m+[m[32mgroq>=0.4.0[m
+[32m+[m[32mxlsxwriter>=3.1.0[m
+[32m+[m[32mopenpyxl>=3.1.0[m
